@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Pro Combo Balls</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.18.0/matter.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Tomorrow:wght@600&display=swap" rel="stylesheet">
+
+<style>
+body {
+  margin:0;
+  padding:0;
+  overflow:hidden;
+  background:#111;
+  user-select:none;
+  font-family:'Tomorrow',sans-serif;
+}
+
+#container{
+  position:absolute;
+  width:100%;
+  height:100%;
+}
+
+#canvas{
+  position:absolute;
+  top:0;
+}
+
+#rules{
+  position:absolute;
+  width:100%;
+  height:100%;
+  top:0;
+  left:0;
+  color:white;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  flex-direction:column;
+  backdrop-filter:blur(15px);
+  text-align:center;
+  font-size:2em;
+  z-index:3;
+}
+
+.inforules{
+  font-size:0.6em;
+  opacity:0.85;
+}
+
+#scoreboard{
+  position:absolute;
+  top:10px;
+  left:20px;
+  color:white;
+  font-size:1.5em;
+  z-index:2;
+}
+
+#highscore{
+  position:absolute;
+  top:10px;
+  right:20px;
+  color:white;
+  font-size:1.5em;
+  z-index:2;
+}
+
+#timer{
+  position:absolute;
+  top:50px;
+  left:50%;
+  transform:translateX(-50%);
+  color:white;
+  font-size:1.5em;
+}
+</style>
+</head>
+
+<body>
+
+<div id="container">
+
+<canvas id="canvas"></canvas>
+
+<div id="rules">
+  Reglas<br><br>
+
+  <span class="inforules">
+    Selecciona al menos 3 bolas del mismo color que estén tocándose
+  </span><br>
+
+  <span class="inforules">
+    Bola brillante = ¡x10 puntos!
+  </span><br>
+
+  <span class="inforules">
+    Sobrevive el mayor tiempo posible
+  </span><br><br>
+
+  <span class="inforules" style="opacity:0.7;">
+    ⚠️ Funciona mejor en dispositivos móviles
+  </span><br><br>
+
+  <span>Toca para comenzar</span>
+</div>
+
+<div id="scoreboard">Puntaje: 0</div>
+<div id="highscore">Récord: 0</div>
+<div id="timer">Tiempo: 90</div>
+
+</div>
+
+<script>
+let Engine = Matter.Engine,
+    World = Matter.World,
+    Bodies = Matter.Bodies;
+
+let engine, world;
+let W, H, c, ctx;
+let mouse, move = false, lastSelected = null;
+let circles = [], selected = [];
+let score = 0, highScore = 0;
+let timer = 90, gamePlaying = false;
+
+const colors = ['#FF5555','#55FF77','#55AAFF','#FF55FF','#FFD700'];
+const GLOW_COLOR = colors[4];
+
+function random(max=1,min=0){
+  return Math.random()*(max-min)+min;
+}
+
+class Ball{
+  constructor(x,y,rad,isGlow=false){
+    this.x=x;
+    this.y=y;
+    this.rad=rad;
+    this.isGlow=isGlow;
+    this.mq=Math.floor(random(colors.length-1));
+    this.c=this.isGlow?GLOW_COLOR:colors[this.mq];
+    this.select=false;
+
+    this.body=Bodies.circle(this.x,this.y,this.rad,{
+      isStatic:false,
+      friction:0,
+      restitution:0
+    });
+    World.add(world,this.body);
+  }
+
+  draw(){
+    let g=ctx.createRadialGradient(
+      this.x-this.rad/3,
+      this.y-this.rad/3,
+      2,
+      this.x,
+      this.y,
+      this.rad
+    );
+    g.addColorStop(0,'#fff');
+    g.addColorStop(0.2,this.c);
+    g.addColorStop(1,'#111');
+
+    ctx.beginPath();
+    ctx.fillStyle=g;
+    ctx.arc(this.x,this.y,this.rad,0,2*Math.PI);
+    ctx.fill();
+
+    if(this.select){
+      ctx.strokeStyle="white";
+      ctx.lineWidth=3;
+      ctx.beginPath();
+      ctx.arc(this.x,this.y,this.rad+3,0,2*Math.PI);
+      ctx.stroke();
+    }
+
+    if(this.isGlow){
+      ctx.shadowColor="yellow";
+      ctx.shadowBlur=15;
+      ctx.beginPath();
+      ctx.arc(this.x,this.y,this.rad+5,0,2*Math.PI);
+      ctx.strokeStyle="rgba(255,215,0,0.3)";
+      ctx.stroke();
+      ctx.shadowBlur=0;
+    }
+  }
+
+  update(){
+    this.x=this.body.position.x;
+    this.y=this.body.position.y;
+    this.draw();
+  }
+}
+
+let booms=[];
+
+class Boom{
+  constructor(x,y,rad,color){
+    this.x=x;
+    this.y=y;
+    this.rad=rad;
+    this.color=color;
+    this.a=random(2*Math.PI);
+  }
+  draw(){
+    ctx.beginPath();
+    ctx.fillStyle=this.color;
+    ctx.arc(this.x,this.y,this.rad,0,2*Math.PI);
+    ctx.fill();
+  }
+  update(){
+    this.x+=2*Math.cos(this.a);
+    this.y+=2*Math.sin(this.a);
+    this.draw();
+  }
+}
+
+function initWidthHeight(){
+  c.width=W=innerWidth;
+  c.height=H=innerHeight;
+}
+
+function createMatter(){
+  engine=Engine.create();
+  world=engine.world;
+  Matter.Runner.run(engine);
+
+  World.add(world,[
+    Bodies.rectangle(W/2,H+20,W,40,{isStatic:true}),
+    Bodies.rectangle(-20,H/2,40,H*2,{isStatic:true}),
+    Bodies.rectangle(W+20,H/2,40,H*2,{isStatic:true})
+  ]);
+}
+
+function createCircles(){
+  let rad=W/12;
+  for(let x=rad;x<W-rad;x+=rad*2){
+    for(let y=rad;y<H-rad;y+=rad*2){
+      circles.push(new Ball(x,y,rad));
+    }
+  }
+  let g=circles[Math.floor(random(circles.length))];
+  g.isGlow=true;
+  g.c=GLOW_COLOR;
+}
+
+function resetSelection(){
+  lastSelected=null;
+  selected=[];
+  circles.forEach(b=>b.select=false);
+}
+
+function checkSelect(){
+  for(let i=0;i<circles.length;i++){
+    let d=Math.hypot(mouse.x-circles[i].x,mouse.y-circles[i].y);
+    if(d<circles[i].rad && !circles[i].select){
+      if(selected.length>0){
+        let last=circles[lastSelected];
+        if(
+          Math.hypot(last.x-circles[i].x,last.y-circles[i].y)
+          <circles[i].rad*2.2 &&
+          circles[i].mq==last.mq
+        ){
+          selected.push(i);
+          circles[i].select=true;
+          lastSelected=i;
+        }
+      }else{
+        selected.push(i);
+        circles[i].select=true;
+        lastSelected=i;
+      }
+    }
+  }
+}
+
+function checkCombo(){
+  if(selected.length>=3){
+    let points=0;
+    selected.forEach(idx=>{
+      let b=circles[idx];
+      points+=b.isGlow?10:1;
+      for(let n=0;n<10;n++){
+        booms.push(new Boom(b.x,b.y,b.rad/2,b.c));
+      }
+      World.remove(world,b.body);
+    });
+
+    circles=circles.filter(b=>!b.select);
+    score+=points;
+    scoreboard.innerText="Puntaje: "+score;
+    highScore=Math.max(score,highScore);
+    highscore.innerText="Récord: "+highScore;
+    spawnNewBalls(selected.length);
+  }
+  resetSelection();
+}
+
+function spawnNewBalls(n){
+  let rad=W/12;
+  for(let i=0;i<n;i++){
+    circles.push(new Ball(random(W),random(-50,-10),rad));
+  }
+  if(Math.random()<0.05){
+    let g=circles[Math.floor(random(circles.length))];
+    g.isGlow=true;
+    g.c=GLOW_COLOR;
+  }
+}
+
+function updateBalls(){
+  circles.forEach(b=>b.update());
+  for(let i=booms.length-1;i>=0;i--){
+    booms[i].update();
+    booms[i].rad-=0.5;
+    if(booms[i].rad<=0.6) booms.splice(i,1);
+  }
+}
+
+function animate(){
+  ctx.clearRect(0,0,W,H);
+  if(move) checkSelect();
+  updateBalls();
+  requestAnimationFrame(animate);
+}
+
+function countdown(){
+  if(gamePlaying){
+    timer--;
+    timerEl.innerText="Tiempo: "+timer;
+    if(timer<=0) gameOver();
+    else setTimeout(countdown,1000);
+  }
+}
+
+function gameOver(){
+  gamePlaying=false;
+  alert("¡Tiempo terminado! Puntaje final: "+score);
+}
+
+function init(){
+  c=document.getElementById("canvas");
+  ctx=c.getContext("2d");
+  initWidthHeight();
+  createMatter();
+  createCircles();
+  setupEvents();
+  requestAnimationFrame(animate);
+}
+
+function setupEvents(){
+  mouse={x:null,y:null};
+
+  c.addEventListener("mousemove",e=>{
+    if(move){mouse.x=e.clientX;mouse.y=e.clientY;}
+  });
+  c.addEventListener("mousedown",e=>{
+    move=true;
+    mouse.x=e.clientX;
+    mouse.y=e.clientY;
+  });
+  c.addEventListener("mouseup",()=>{
+    move=false;
+    mouse.x=null;
+    mouse.y=null;
+    checkCombo();
+  });
+
+  c.addEventListener("touchstart",e=>{
+    let t=e.changedTouches[0];
+    mouse.x=t.clientX;
+    mouse.y=t.clientY;
+    move=true;
+  });
+  c.addEventListener("touchmove",e=>{
+    if(move){
+      let t=e.changedTouches[0];
+      mouse.x=t.clientX;
+      mouse.y=t.clientY;
+    }
+  });
+  c.addEventListener("touchend",()=>{
+    move=false;
+    mouse.x=null;
+    mouse.y=null;
+    checkCombo();
+  });
+
+  document.getElementById("rules").addEventListener("click",()=>{
+    rules.style.display="none";
+    gamePlaying=true;
+    timer=90;
+    countdown();
+  });
+}
+
+const scoreboard=document.getElementById("scoreboard");
+const highscore=document.getElementById("highscore");
+const timerEl=document.getElementById("timer");
+const rules=document.getElementById("rules");
+
+onload=init;
+</script>
+
+</body>
+</html>
+
